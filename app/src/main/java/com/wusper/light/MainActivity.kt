@@ -1,9 +1,7 @@
 package com.wusper.light
 
-import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -37,7 +35,6 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     private lateinit var audioController: DjAudioController
-    private var savedMusicVolume: Int? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,10 +79,10 @@ class MainActivity : ComponentActivity() {
                 }
 
                 DisposableEffect(isDjMode) {
-                    applyDjDisplayAndAudioBoost(isDjMode)
+                    applyDjDisplayScheduling(isDjMode)
                     onDispose {
                         if (isDjMode) {
-                            applyDjDisplayAndAudioBoost(false)
+                            applyDjDisplayScheduling(false)
                         }
                     }
                 }
@@ -161,24 +158,21 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         if (!isChangingConfigurations) {
             audioController.stop()
-            restoreMusicVolume()
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        restoreMusicVolume()
         audioController.release()
     }
 
     /**
-     * Optimizes display scheduling, peak brightness, and system media volume for DJ mode:
+     * Optimizes display scheduling and peak brightness for DJ mode without altering system volume:
      * - Locks to highest supported display refresh rate (90/120/144Hz+)
      * - Boosts screen brightness to 100% + HDR peak color mode when supported
-     * - Boosts system media stream volume to maximum (paired with +6dB LoudnessEnhancer)
-     * - Restores original volume, brightness, color mode, and system bars on exit
+     * - Restores original brightness, color mode, and system bars on exit
      */
-    private fun applyDjDisplayAndAudioBoost(enabled: Boolean) {
+    private fun applyDjDisplayScheduling(enabled: Boolean) {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         val lp = window.attributes
 
@@ -194,8 +188,6 @@ class MainActivity : ComponentActivity() {
                 } catch (_: Exception) {
                 }
             }
-
-            boostMusicVolume()
 
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -213,32 +205,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            restoreMusicVolume()
-
             controller.show(WindowInsetsCompat.Type.systemBars())
-        }
-    }
-
-    private fun boostMusicVolume() {
-        val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        try {
-            if (savedMusicVolume == null) {
-                savedMusicVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-            }
-            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, maxVol, 0)
-        } catch (_: SecurityException) {
-            // Some restricted profiles may deny silent volume changes; LoudnessEnhancer still boosts output.
-        }
-    }
-
-    private fun restoreMusicVolume() {
-        val prev = savedMusicVolume ?: return
-        savedMusicVolume = null
-        val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        try {
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, prev, 0)
-        } catch (_: SecurityException) {
         }
     }
 

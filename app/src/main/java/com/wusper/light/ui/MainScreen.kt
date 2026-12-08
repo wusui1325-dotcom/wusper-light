@@ -254,7 +254,7 @@ private fun EpilepsyWarningBanner() {
                     color = MonoColors.PureWhite
                 )
                 Text(
-                    text = "DJ 模式將自動提升亮度與音量並產生高速黑白閃爍，輕觸任意處可隨時退出",
+                    text = "DJ 模式將自動提升亮度並產生高速黑白閃爍，輕觸任意處可隨時退出",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MonoColors.TextSecondary,
                     fontSize = 12.5.sp,
