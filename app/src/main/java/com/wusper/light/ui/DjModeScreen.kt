@@ -32,6 +32,8 @@ import kotlin.math.exp
 @Composable
 fun DjModeScreen(
     mode: RhythmMode,
+    sensitivity: Float,
+    samplingRateHz: Int,
     processor: RhythmAudioProcessor,
     onExit: () -> Unit
 ) {
@@ -52,9 +54,16 @@ fun DjModeScreen(
         label = "hint_alpha"
     )
 
-    LaunchedEffect(mode, processor) {
+    LaunchedEffect(mode, sensitivity, samplingRateHz, processor) {
         var current = 0f
         var lastFrameNanos = 0L
+        var lastSampleNanos = 0L
+        val sampleIntervalNanos = (1_000_000_000L / samplingRateHz.coerceIn(10, 120))
+        val sens = sensitivity.coerceIn(0.10f, 1.00f)
+        val peakThreshold = (0.94f - sens * 0.30f).coerceIn(0.60f, 0.92f)
+        val beatHoldMs = (80L + (sens * 35f).toLong()).coerceIn(80L, 115L)
+
+        var sampledTarget = 0f
 
         while (true) {
             withFrameNanos { frameNanos ->
@@ -65,52 +74,63 @@ fun DjModeScreen(
                 }
                 lastFrameNanos = frameNanos
 
-                val nowMs = SystemClock.elapsedRealtime()
-                val elapsedSinceBeat = nowMs - processor.lastBeatTimeMs
-                val intensity = processor.latestIntensity
-                val beatStrength = processor.lastBeatStrength
-                val active = processor.isAudioActive
+                // Re-sample audio state according to user-selected sampling rate
+                if (lastSampleNanos == 0L || (frameNanos - lastSampleNanos) >= sampleIntervalNanos) {
+                    lastSampleNanos = frameNanos
+                    val nowMs = SystemClock.elapsedRealtime()
+                    val elapsedSinceBeat = nowMs - processor.lastBeatTimeMs
+                    val intensity = processor.latestIntensity
+                    val beatStrength = processor.lastBeatStrength
+                    val active = processor.isAudioActive
 
-                current = when (mode) {
-                    RhythmMode.DIRECT -> {
-                        // Direct binary black/white switch with zero transition
-                        if (!active) {
-                            0f
-                        } else if (elapsedSinceBeat in 0L..95L || intensity > 0.82f) {
-                            1f
-                        } else {
-                            0f
+                    sampledTarget = when (mode) {
+                        RhythmMode.DIRECT -> {
+                            if (!active) {
+                                0f
+                            } else if (elapsedSinceBeat in 0L..beatHoldMs || intensity > peakThreshold) {
+                                1f
+                            } else {
+                                0f
+                            }
+                        }
+
+                        RhythmMode.SMOOTH -> {
+                            if (!active) {
+                                0f
+                            } else if (elapsedSinceBeat in 0L..(beatHoldMs + 12L) || intensity > (peakThreshold - 0.04f)) {
+                                1f
+                            } else {
+                                0f
+                            }
+                        }
+
+                        RhythmMode.INTENSITY_SMOOTH -> {
+                            if (!active) {
+                                0f
+                            } else {
+                                val beatAccent = if (elapsedSinceBeat in 0L..140L) {
+                                    (1f - elapsedSinceBeat / 140f) * 0.35f * beatStrength
+                                } else {
+                                    0f
+                                }
+                                (intensity * 0.85f + beatAccent).coerceIn(0f, 1f)
+                            }
                         }
                     }
+                }
+
+                current = when (mode) {
+                    RhythmMode.DIRECT -> sampledTarget
 
                     RhythmMode.SMOOTH -> {
-                        // Beat-driven target with smooth exponential transition
-                        val target = if (!active) {
-                            0f
-                        } else if (elapsedSinceBeat in 0L..105L || intensity > 0.78f) {
-                            1f
-                        } else {
-                            0f
-                        }
-                        val rate = if (target > current) 22f else 7.5f
-                        val next = current + (target - current) * (1f - exp(-rate * dt))
+                        val rate = if (sampledTarget > current) 22f else 7.5f
+                        val next = current + (sampledTarget - current) * (1f - exp(-rate * dt))
                         if (next < 0.004f) 0f else if (next > 0.996f) 1f else next
                     }
 
                     RhythmMode.INTENSITY_SMOOTH -> {
-                        // Continuously tracks rhythmic energy & beat strength with fluid smoothing
-                        val target = if (!active) {
-                            0f
-                        } else {
-                            val beatAccent = if (elapsedSinceBeat in 0L..140L) {
-                                (1f - elapsedSinceBeat / 140f) * 0.35f * beatStrength
-                            } else {
-                                0f
-                            }
-                            (intensity * 0.85f + beatAccent).coerceIn(0f, 1f)
-                        }
-                        val rate = if (target > current) 20f else 8.5f
-                        val next = current + (target - current) * (1f - exp(-rate * dt))
+                        val rate = if (sampledTarget > current) 20f else 8.5f
+                        val next = current + (sampledTarget - current) * (1f - exp(-rate * dt))
                         if (next < 0.004f) 0f else next.coerceIn(0f, 1f)
                     }
                 }

@@ -13,17 +13,22 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.wusper.light.audio.AudioAutoTuner
 import com.wusper.light.audio.DjAudioController
 import com.wusper.light.audio.RhythmMode
 import com.wusper.light.ui.DjModeScreen
 import com.wusper.light.ui.MainScreen
 import com.wusper.light.ui.theme.WusperLightTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -44,9 +49,14 @@ class MainActivity : ComponentActivity() {
                 var selectedUriString by rememberSaveable { mutableStateOf<String?>(null) }
                 var selectedAudioName by rememberSaveable { mutableStateOf<String?>(null) }
                 var selectedModeName by rememberSaveable { mutableStateOf(RhythmMode.SMOOTH.name) }
+                var sensitivity by rememberSaveable { mutableFloatStateOf(0.55f) }
+                var samplingRateHz by rememberSaveable { mutableIntStateOf(60) }
+                var isAutoTuning by rememberSaveable { mutableStateOf(false) }
+                var autoTuneNote by rememberSaveable { mutableStateOf<String?>(null) }
                 var isDjMode by rememberSaveable { mutableStateOf(false) }
 
                 val selectedMode = RhythmMode.valueOf(selectedModeName)
+                val scope = rememberCoroutineScope()
 
                 val audioPickerLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.OpenDocument()
@@ -58,10 +68,11 @@ class MainActivity : ComponentActivity() {
                                 Intent.FLAG_GRANT_READ_URI_PERMISSION
                             )
                         } catch (_: SecurityException) {
-                            // Some providers don't support persistable permissions; transient read still works.
+                            // Transient read permission still works for current session.
                         }
                         selectedUriString = uri.toString()
                         selectedAudioName = resolveDisplayName(uri)
+                        autoTuneNote = null
                     }
                 }
 
@@ -77,6 +88,8 @@ class MainActivity : ComponentActivity() {
                 if (isDjMode && selectedUriString != null) {
                     DjModeScreen(
                         mode = selectedMode,
+                        sensitivity = sensitivity,
+                        samplingRateHz = samplingRateHz,
                         processor = audioController.processor,
                         onExit = {
                             audioController.stop()
@@ -87,16 +100,49 @@ class MainActivity : ComponentActivity() {
                     MainScreen(
                         selectedAudioName = selectedAudioName,
                         selectedMode = selectedMode,
+                        sensitivity = sensitivity,
+                        samplingRateHz = samplingRateHz,
+                        isAutoTuning = isAutoTuning,
+                        autoTuneNote = autoTuneNote,
                         onImportAudio = {
                             audioPickerLauncher.launch(arrayOf("audio/*"))
                         },
                         onSelectMode = { mode ->
                             selectedModeName = mode.name
                         },
+                        onSensitivityChange = { value ->
+                            sensitivity = value.coerceIn(0.10f, 1.00f)
+                            autoTuneNote = null
+                        },
+                        onSamplingRateChange = { hz ->
+                            samplingRateHz = hz.coerceIn(10, 120)
+                            autoTuneNote = null
+                        },
+                        onAutoTune = {
+                            if (!isAutoTuning) {
+                                isAutoTuning = true
+                                scope.launch {
+                                    val uri = selectedUriString?.let { Uri.parse(it) }
+                                    val result = AudioAutoTuner.analyzeAndTune(
+                                        context = applicationContext,
+                                        uri = uri,
+                                        mode = selectedMode
+                                    )
+                                    sensitivity = result.sensitivity
+                                    samplingRateHz = result.samplingRateHz
+                                    autoTuneNote = result.summary
+                                    isAutoTuning = false
+                                }
+                            }
+                        },
                         onStartDjMode = {
                             val uriStr = selectedUriString
                             if (uriStr != null) {
-                                audioController.start(Uri.parse(uriStr))
+                                audioController.start(
+                                    uri = Uri.parse(uriStr),
+                                    sensitivity = sensitivity,
+                                    samplingRateHz = samplingRateHz
+                                )
                                 isDjMode = true
                             }
                         }

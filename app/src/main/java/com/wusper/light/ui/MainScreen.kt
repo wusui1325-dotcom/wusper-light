@@ -25,17 +25,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Sensors
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Waves
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,13 +59,21 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wusper.light.audio.RhythmMode
 import com.wusper.light.ui.theme.MonoColors
+import kotlin.math.roundToInt
 
 @Composable
 fun MainScreen(
     selectedAudioName: String?,
     selectedMode: RhythmMode,
+    sensitivity: Float,
+    samplingRateHz: Int,
+    isAutoTuning: Boolean,
+    autoTuneNote: String?,
     onImportAudio: () -> Unit,
     onSelectMode: (RhythmMode) -> Unit,
+    onSensitivityChange: (Float) -> Unit,
+    onSamplingRateChange: (Int) -> Unit,
+    onAutoTune: () -> Unit,
     onStartDjMode: () -> Unit
 ) {
     BoxWithConstraints(
@@ -72,7 +88,7 @@ fun MainScreen(
             maxWidth >= 600.dp -> 32.dp
             else -> 20.dp
         }
-        val verticalPadding = if (maxHeight < 480.dp) 14.dp else 24.dp
+        val verticalPadding = if (maxHeight < 480.dp) 14.dp else 22.dp
 
         Box(
             modifier = Modifier
@@ -82,10 +98,10 @@ fun MainScreen(
             contentAlignment = Alignment.Center
         ) {
             if (isWideLayout) {
-                // Tablet / 3:2 / 16:10 / 16:9 Landscape two-pane streamlined layout
+                // Tablet / 3:2 / 16:10 / 16:9 Landscape balanced two-pane streamlined layout
                 Row(
                     modifier = Modifier
-                        .widthIn(max = 1040.dp)
+                        .widthIn(max = 1080.dp)
                         .fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                     verticalAlignment = Alignment.Top
@@ -96,9 +112,9 @@ fun MainScreen(
                     ) {
                         HeaderBrand()
                         EpilepsyWarningBanner()
-                        AudioImportCard(
-                            selectedAudioName = selectedAudioName,
-                            onImportAudio = onImportAudio
+                        ModeSelectorSection(
+                            selectedMode = selectedMode,
+                            onSelectMode = onSelectMode
                         )
                     }
 
@@ -106,9 +122,18 @@ fun MainScreen(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        ModeSelectorSection(
-                            selectedMode = selectedMode,
-                            onSelectMode = onSelectMode
+                        AudioImportCard(
+                            selectedAudioName = selectedAudioName,
+                            onImportAudio = onImportAudio
+                        )
+                        ParameterTuningSection(
+                            sensitivity = sensitivity,
+                            samplingRateHz = samplingRateHz,
+                            isAutoTuning = isAutoTuning,
+                            autoTuneNote = autoTuneNote,
+                            onSensitivityChange = onSensitivityChange,
+                            onSamplingRateChange = onSamplingRateChange,
+                            onAutoTune = onAutoTune
                         )
                         StartDjButton(
                             enabled = selectedAudioName != null,
@@ -122,7 +147,7 @@ fun MainScreen(
                     modifier = Modifier
                         .widthIn(max = 520.dp)
                         .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     HeaderBrand()
                     EpilepsyWarningBanner()
@@ -134,7 +159,16 @@ fun MainScreen(
                         selectedMode = selectedMode,
                         onSelectMode = onSelectMode
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    ParameterTuningSection(
+                        sensitivity = sensitivity,
+                        samplingRateHz = samplingRateHz,
+                        isAutoTuning = isAutoTuning,
+                        autoTuneNote = autoTuneNote,
+                        onSensitivityChange = onSensitivityChange,
+                        onSamplingRateChange = onSamplingRateChange,
+                        onAutoTune = onAutoTune
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
                     StartDjButton(
                         enabled = selectedAudioName != null,
                         onClick = onStartDjMode
@@ -305,7 +339,6 @@ private fun AudioImportCard(
                 )
             }
 
-            // Streamlined flat import / re-import button with icon
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -482,6 +515,213 @@ private fun ModeOptionItem(
                         if (selected) MonoColors.PureBlack else MonoColors.BorderStrong
                     )
             )
+        }
+    }
+}
+
+@Composable
+private fun ParameterTuningSection(
+    sensitivity: Float,
+    samplingRateHz: Int,
+    isAutoTuning: Boolean,
+    autoTuneNote: String?,
+    onSensitivityChange: (Float) -> Unit,
+    onSamplingRateChange: (Int) -> Unit,
+    onAutoTune: () -> Unit
+) {
+    val monoSliderColors = SliderDefaults.colors(
+        thumbColor = MonoColors.PureWhite,
+        activeTrackColor = MonoColors.PureWhite,
+        inactiveTrackColor = MonoColors.BorderStrong,
+        activeTickColor = Color.Transparent,
+        inactiveTickColor = Color.Transparent
+    )
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = MonoColors.Surface,
+        border = BorderStroke(1.dp, MonoColors.Border)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Header row + One-Click Auto-Tune button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = MonoColors.PureWhite,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "參數調節",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MonoColors.TextSecondary,
+                        letterSpacing = 1.2.sp
+                    )
+                }
+
+                Surface(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(enabled = !isAutoTuning, onClick = onAutoTune),
+                    shape = CircleShape,
+                    color = MonoColors.PureWhite
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (isAutoTuning) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                color = MonoColors.PureBlack,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoFixHigh,
+                                contentDescription = "一鍵調配參數",
+                                tint = MonoColors.PureBlack,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Text(
+                            text = if (isAutoTuning) "分析中…" else "一鍵調配參數",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MonoColors.PureBlack,
+                            letterSpacing = 0.2.sp
+                        )
+                    }
+                }
+            }
+
+            // Sensitivity slider
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Sensors,
+                            contentDescription = "敏感度",
+                            tint = MonoColors.TextPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "敏感度",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MonoColors.TextPrimary
+                        )
+                    }
+                    Text(
+                        text = "${(sensitivity * 100f).roundToInt()}%",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MonoColors.PureWhite
+                    )
+                }
+
+                Slider(
+                    value = sensitivity,
+                    onValueChange = onSensitivityChange,
+                    valueRange = 0.10f..1.00f,
+                    colors = monoSliderColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // Sampling rate slider
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Speed,
+                            contentDescription = "採樣率",
+                            tint = MonoColors.TextPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "採樣率",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MonoColors.TextPrimary
+                        )
+                    }
+                    Text(
+                        text = "$samplingRateHz Hz",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MonoColors.PureWhite
+                    )
+                }
+
+                Slider(
+                    value = samplingRateHz.toFloat(),
+                    onValueChange = { raw ->
+                        val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(10, 120)
+                        onSamplingRateChange(snapped)
+                    },
+                    valueRange = 10f..120f,
+                    steps = 21,
+                    colors = monoSliderColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            if (!autoTuneNote.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MonoColors.SurfaceElevated)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = null,
+                        tint = MonoColors.PureWhite,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = autoTuneNote,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontSize = 12.sp,
+                        color = MonoColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 }

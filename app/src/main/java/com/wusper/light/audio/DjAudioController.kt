@@ -48,8 +48,9 @@ class DjAudioController(context: Context) {
             }
     }
 
-    fun start(uri: Uri) {
+    fun start(uri: Uri, sensitivity: Float, samplingRateHz: Int) {
         processor.resetMetrics()
+        processor.updateParameters(sensitivity, samplingRateHz)
         player.stop()
         player.clearMediaItems()
         player.setMediaItem(MediaItem.fromUri(uri))
