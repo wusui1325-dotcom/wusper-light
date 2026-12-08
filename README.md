@@ -1,2 +1,23 @@
-# wusper-light
-Wusper Light — Modern monochrome rhythm-reactive DJ light Android app (com.wusper.light)
+# Wusper Light
+
+**Wusper Light** (`com.wusper.light`) 是一款採用現代黑白平面流線體 UI 的 Android 節奏燈光 App。匯入裝置上的任意音頻，進入全螢幕 DJ 模式，讓螢幕跟隨音樂節奏即時切換黑白光影。
+
+> **安全提示：光敏性癲癇請勿使用。** 本應用程式在 DJ 模式下會產生高對比度黑白閃爍光影效果。
+
+## 核心功能
+
+- **裝置音頻導入**：支援選擇本機音樂／音頻檔案（MP3、WAV、FLAC、M4A、OGG、AAC 等），隨時可重新導入，無需麥克風權限。
+- **三種節奏模式**：
+  - **平滑**：節奏驅動的黑白平滑過渡。
+  - **直接**：跟隨節奏直接變黑／變白，無過渡。
+  - **強度平滑**：亮度隨音樂節奏強度連續平滑起伏。
+- **全螢幕 DJ 模式**：開始播放後自動隱藏系統列、保持螢幕常亮並全螢幕呈現；輕觸螢幕任意位置即可立即停止並返回主界面。
+- **多螢幕比例自適應**：全面適配手機與平板，支援 `3:2`、`16:9`、`16:10` 及各種直向／橫向畫面比例。
+
+## 自動建置與發布
+
+本倉庫已配置 GitHub Actions (`.github/workflows/release.yml`)，每次推送至 `main` 分支或手動觸發工作流程時，會自動使用簽章金鑰編譯 Release APK 並發布至 GitHub Releases。
+
+## License
+
+MIT License
