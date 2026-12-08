@@ -1,7 +1,11 @@
 package com.wusper.light
 
+import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.WindowManager
@@ -33,6 +37,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     private lateinit var audioController: DjAudioController
+    private var savedMusicVolume: Int? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,8 +54,8 @@ class MainActivity : ComponentActivity() {
                 var selectedUriString by rememberSaveable { mutableStateOf<String?>(null) }
                 var selectedAudioName by rememberSaveable { mutableStateOf<String?>(null) }
                 var selectedModeName by rememberSaveable { mutableStateOf(RhythmMode.SMOOTH.name) }
-                var sensitivity by rememberSaveable { mutableFloatStateOf(0.55f) }
-                var samplingRateHz by rememberSaveable { mutableIntStateOf(60) }
+                var sensitivity by rememberSaveable { mutableFloatStateOf(0.65f) }
+                var samplingRateHz by rememberSaveable { mutableIntStateOf(120) }
                 var isAutoTuning by rememberSaveable { mutableStateOf(false) }
                 var autoTuneNote by rememberSaveable { mutableStateOf<String?>(null) }
                 var isDjMode by rememberSaveable { mutableStateOf(false) }
@@ -77,10 +82,10 @@ class MainActivity : ComponentActivity() {
                 }
 
                 DisposableEffect(isDjMode) {
-                    setImmersiveFullscreen(isDjMode)
+                    applyDjDisplayAndAudioBoost(isDjMode)
                     onDispose {
                         if (isDjMode) {
-                            setImmersiveFullscreen(false)
+                            applyDjDisplayAndAudioBoost(false)
                         }
                     }
                 }
@@ -115,7 +120,7 @@ class MainActivity : ComponentActivity() {
                             autoTuneNote = null
                         },
                         onSamplingRateChange = { hz ->
-                            samplingRateHz = hz.coerceIn(10, 120)
+                            samplingRateHz = hz.coerceIn(15, 4000)
                             autoTuneNote = null
                         },
                         onAutoTune = {
@@ -156,25 +161,104 @@ class MainActivity : ComponentActivity() {
         super.onStop()
         if (!isChangingConfigurations) {
             audioController.stop()
+            restoreMusicVolume()
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        restoreMusicVolume()
         audioController.release()
     }
 
-    private fun setImmersiveFullscreen(enabled: Boolean) {
+    /**
+     * Optimizes display scheduling, peak brightness, and system media volume for DJ mode:
+     * - Locks to highest supported display refresh rate (90/120/144Hz+)
+     * - Boosts screen brightness to 100% + HDR peak color mode when supported
+     * - Boosts system media stream volume to maximum (paired with +6dB LoudnessEnhancer)
+     * - Restores original volume, brightness, color mode, and system bars on exit
+     */
+    private fun applyDjDisplayAndAudioBoost(enabled: Boolean) {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
+        val lp = window.attributes
+
         if (enabled) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL
+            lp.preferredDisplayModeId = findHighestRefreshRateModeId()
+            window.attributes = lp
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try {
+                    window.colorMode = ActivityInfo.COLOR_MODE_HDR
+                } catch (_: Exception) {
+                }
+            }
+
+            boostMusicVolume()
+
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            lp.preferredDisplayModeId = 0
+            window.attributes = lp
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try {
+                    window.colorMode = ActivityInfo.COLOR_MODE_DEFAULT
+                } catch (_: Exception) {
+                }
+            }
+
+            restoreMusicVolume()
+
             controller.show(WindowInsetsCompat.Type.systemBars())
         }
+    }
+
+    private fun boostMusicVolume() {
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        try {
+            if (savedMusicVolume == null) {
+                savedMusicVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            }
+            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, maxVol, 0)
+        } catch (_: SecurityException) {
+            // Some restricted profiles may deny silent volume changes; LoudnessEnhancer still boosts output.
+        }
+    }
+
+    private fun restoreMusicVolume() {
+        val prev = savedMusicVolume ?: return
+        savedMusicVolume = null
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        try {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, prev, 0)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    private fun findHighestRefreshRateModeId(): Int {
+        val currentDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay
+        } ?: return 0
+
+        val activeMode = currentDisplay.mode ?: return 0
+        val bestMode = currentDisplay.supportedModes
+            .filter {
+                it.physicalWidth == activeMode.physicalWidth &&
+                    it.physicalHeight == activeMode.physicalHeight
+            }
+            .maxByOrNull { it.refreshRate }
+
+        return bestMode?.modeId ?: 0
     }
 
     private fun resolveDisplayName(uri: Uri): String {

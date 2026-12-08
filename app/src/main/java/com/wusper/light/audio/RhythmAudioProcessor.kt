@@ -9,14 +9,15 @@ import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
- * Real-time PCM audio processor inserted into ExoPlayer's AudioSink.
- * Supports configurable sensitivity (0.10..1.00) and analysis sampling rate (10..120 Hz)
- * without requiring RECORD_AUDIO permission.
+ * High-rate (up to 4K Hz) aggressive real-time PCM rhythm & transient processor.
+ * Combines sub-bass kick energy, percussive transient flux, and peak-hold latching
+ * so sub-millisecond transients detected at 2K/4K Hz are never missed between display frames.
  */
 @OptIn(UnstableApi::class)
 class RhythmAudioProcessor : BaseAudioProcessor() {
@@ -24,6 +25,10 @@ class RhythmAudioProcessor : BaseAudioProcessor() {
     @Volatile
     var latestIntensity: Float = 0f
         private set
+
+    /** Peak-hold intensity latched across high-rate (2K/4K) DSP windows until consumed by the display frame. */
+    @Volatile
+    private var latchedIntensity: Float = 0f
 
     @Volatile
     var lastBeatTimeMs: Long = 0L
@@ -37,48 +42,63 @@ class RhythmAudioProcessor : BaseAudioProcessor() {
     var isAudioActive: Boolean = false
         private set
 
-    /** Sensitivity in [0.10f, 1.00f]. Higher = easier beat trigger & stronger intensity response. */
+    /** Sensitivity in [0.10f, 1.00f]. Higher = more aggressive trigger & stronger response. */
     @Volatile
-    var sensitivity: Float = 0.55f
+    var sensitivity: Float = 0.65f
 
-    /** Analysis sampling rate in Hz [10, 120]. Controls window granularity & update frequency. */
+    /** DSP analysis sampling rate in Hz [15, 4000]. */
     @Volatile
-    var samplingRateHz: Int = 60
+    var samplingRateHz: Int = 120
 
     private var sampleRate: Int = 44100
     private var channelCount: Int = 2
     private var encoding: Int = C.ENCODING_PCM_16BIT
 
-    // 1-pole low-pass filter state for bass / kick isolation (~160 Hz)
-    private var lowPassAlpha: Float = 0.02f
+    // 1-pole low-pass filter (~180 Hz) for punchy kick/bass isolation
+    private var lowPassAlpha: Float = 0.025f
     private var lowPassState: Float = 0f
+    private var prevMonoSample: Float = 0f
 
-    // Window accumulator aligned to configured samplingRateHz
+    // Window accumulator aligned to configured samplingRateHz (down to ~11 frames @ 4K Hz)
     private var accSumSqFull: Double = 0.0
     private var accSumSqBass: Double = 0.0
+    private var accSumFlux: Double = 0.0
     private var accFrames: Int = 0
 
     // Adaptive energy trackers
-    private var avgEnergy: Float = 0.02f
-    private var peakEnergy: Float = 0.12f
+    private var avgEnergy: Float = 0.015f
+    private var peakEnergy: Float = 0.09f
     private var prevEnergy: Float = 0f
 
     fun updateParameters(newSensitivity: Float, newSamplingRateHz: Int) {
         sensitivity = newSensitivity.coerceIn(0.10f, 1.00f)
-        samplingRateHz = newSamplingRateHz.coerceIn(10, 120)
+        samplingRateHz = newSamplingRateHz.coerceIn(15, 4000)
+    }
+
+    /**
+     * Atomically reads the peak intensity captured since the last display frame
+     * and resets the latch to the current instantaneous intensity.
+     */
+    fun consumeFrameIntensity(): Float {
+        val peak = latchedIntensity
+        latchedIntensity = latestIntensity
+        return max(peak, latestIntensity)
     }
 
     fun resetMetrics() {
         latestIntensity = 0f
+        latchedIntensity = 0f
         lastBeatTimeMs = 0L
         lastBeatStrength = 0f
         isAudioActive = false
         lowPassState = 0f
+        prevMonoSample = 0f
         accSumSqFull = 0.0
         accSumSqBass = 0.0
+        accSumFlux = 0.0
         accFrames = 0
-        avgEnergy = 0.02f
-        peakEnergy = 0.12f
+        avgEnergy = 0.015f
+        peakEnergy = 0.09f
         prevEnergy = 0f
     }
 
@@ -92,7 +112,7 @@ class RhythmAudioProcessor : BaseAudioProcessor() {
         channelCount = max(inputAudioFormat.channelCount, 1)
         encoding = inputAudioFormat.encoding
 
-        val cutoffHz = 160.0
+        val cutoffHz = 180.0
         val rc = 1.0 / (2.0 * PI * cutoffHz)
         val dt = 1.0 / sampleRate.toDouble()
         lowPassAlpha = (dt / (rc + dt)).toFloat().coerceIn(0.001f, 0.5f)
@@ -101,8 +121,10 @@ class RhythmAudioProcessor : BaseAudioProcessor() {
 
     override fun onFlush() {
         lowPassState = 0f
+        prevMonoSample = 0f
         accSumSqFull = 0.0
         accSumSqBass = 0.0
+        accSumFlux = 0.0
         accFrames = 0
     }
 
@@ -124,8 +146,9 @@ class RhythmAudioProcessor : BaseAudioProcessor() {
 
     private fun analyzeSamples(buffer: ByteBuffer) {
         val channels = channelCount
-        val targetHz = samplingRateHz.coerceIn(10, 120)
-        val framesPerWindow = max(sampleRate / targetHz, 128)
+        val targetHz = samplingRateHz.coerceIn(15, 4000)
+        // Minimum 8 frames allows real 4K Hz analysis (~11 frames @ 44.1kHz, 12 frames @ 48kHz)
+        val framesPerWindow = max(sampleRate / targetHz, 8)
 
         if (encoding == C.ENCODING_PCM_16BIT) {
             val bytesPerFrame = channels * 2
@@ -138,8 +161,12 @@ class RhythmAudioProcessor : BaseAudioProcessor() {
                 }
                 mono /= channels
                 lowPassState += lowPassAlpha * (mono - lowPassState)
+                val diff = abs(mono - prevMonoSample)
+                prevMonoSample = mono
+
                 accSumSqFull += (mono * mono).toDouble()
                 accSumSqBass += (lowPassState * lowPassState).toDouble()
+                accSumFlux += diff.toDouble()
                 accFrames++
                 if (accFrames >= framesPerWindow) {
                     commitWindow()
@@ -156,8 +183,12 @@ class RhythmAudioProcessor : BaseAudioProcessor() {
                 }
                 mono /= channels
                 lowPassState += lowPassAlpha * (mono - lowPassState)
+                val diff = abs(mono - prevMonoSample)
+                prevMonoSample = mono
+
                 accSumSqFull += (mono * mono).toDouble()
                 accSumSqBass += (lowPassState * lowPassState).toDouble()
+                accSumFlux += diff.toDouble()
                 accFrames++
                 if (accFrames >= framesPerWindow) {
                     commitWindow()
@@ -172,42 +203,50 @@ class RhythmAudioProcessor : BaseAudioProcessor() {
 
         val fullRms = sqrt(accSumSqFull / frames).toFloat()
         val bassRms = sqrt(accSumSqBass / frames).toFloat()
+        val flux = (accSumFlux / frames).toFloat()
         accSumSqFull = 0.0
         accSumSqBass = 0.0
+        accSumFlux = 0.0
         accFrames = 0
 
-        val energy = 0.72f * bassRms + 0.28f * fullRms
+        // Aggressive multi-band energy: kick bass + percussive transient flux + body RMS
+        val energy = 0.56f * bassRms + 0.24f * fullRms + 0.35f * flux
         val sens = sensitivity.coerceIn(0.10f, 1.00f)
 
-        // Adapt baseline smoothing slightly to samplingRateHz so time-constant stays consistent (~0.4s)
+        // Time-constant normalized to window duration so 15Hz and 4000Hz track energy consistently
         val windowSec = frames.toFloat() / sampleRate.toFloat()
-        val avgAlpha = (windowSec / 0.42f).coerceIn(0.02f, 0.30f)
-        val peakDecay = (1f - windowSec / 1.8f).coerceIn(0.92f, 0.996f)
+        val avgAlpha = (windowSec / 0.26f).coerceIn(0.0008f, 0.35f)
+        val peakDecay = (1f - windowSec / 1.15f).coerceIn(0.88f, 0.9998f)
 
         avgEnergy = avgEnergy * (1f - avgAlpha) + energy * avgAlpha
-        peakEnergy = max(energy, peakEnergy * peakDecay).coerceAtLeast(0.045f)
+        peakEnergy = max(energy, peakEnergy * peakDecay).coerceAtLeast(0.035f)
 
-        // Sensitivity shapes floor, gain, onset threshold, and beat cooldown
-        val gain = 0.65f + sens * 0.80f // 0.73x .. 1.45x
-        val floor = avgEnergy * (0.45f - sens * 0.25f)
-        val span = max(peakEnergy - floor, 0.022f)
+        // Aggressive contrast expansion: hard black floor + boosted punchy peaks
+        val gain = 0.85f + sens * 1.10f // 0.96x .. 1.95x
+        val floor = avgEnergy * (0.58f - sens * 0.30f)
+        val span = max(peakEnergy - floor, 0.018f)
         val rawNorm = (((energy - floor) / span) * gain).coerceIn(0f, 1f)
-        val shaped = rawNorm.pow(1.25f - sens * 0.30f)
+        val shaped = rawNorm.pow(1.10f - sens * 0.35f).coerceIn(0f, 1f)
 
         latestIntensity = shaped
-        isAudioActive = energy > 0.002f
+        if (shaped > latchedIntensity) {
+            latchedIntensity = shaped
+        }
+        isAudioActive = energy > 0.0018f
 
         val nowMs = SystemClock.elapsedRealtime()
         val delta = energy - prevEnergy
-        val thresholdFactor = 1.56f - sens * 0.48f // 1.51x (low sens) -> 1.08x (high sens)
-        val minDelta = 0.0055f - sens * 0.0040f
-        val cooldownMs = (165L - (sens * 85f).toLong()).coerceIn(75L, 165L)
+        // Aggressive onset threshold & tight cooldown for rapid EDM / drum hits
+        val thresholdFactor = 1.38f - sens * 0.34f // 1.35x (low sens) -> 1.04x (max sens)
+        val minDelta = (0.0038f - sens * 0.0030f).coerceAtLeast(0.0004f)
+        val cooldownMs = (98L - (sens * 60f).toLong()).coerceIn(38L, 98L)
 
-        val threshold = max(avgEnergy * thresholdFactor, 0.012f)
+        val threshold = max(avgEnergy * thresholdFactor, 0.010f)
         if (energy > threshold && delta > minDelta && (nowMs - lastBeatTimeMs) >= cooldownMs) {
             lastBeatTimeMs = nowMs
-            val ratio = (energy / max(avgEnergy, 0.01f)) - 1.0f
-            lastBeatStrength = (ratio * gain).coerceIn(0.45f, 1.0f)
+            val ratio = (energy / max(avgEnergy, 0.008f)) - 1.0f
+            lastBeatStrength = (0.55f + ratio * gain * 0.75f).coerceIn(0.55f, 1.0f)
+            latchedIntensity = 1f
         }
         prevEnergy = energy
     }

@@ -23,19 +23,19 @@ object AudioAutoTuner {
 
     fun presetForMode(mode: RhythmMode): AutoTuneResult = when (mode) {
         RhythmMode.SMOOTH -> AutoTuneResult(
-            sensitivity = 0.55f,
-            samplingRateHz = 60,
-            summary = "已套用「平滑」建議參數"
+            sensitivity = 0.65f,
+            samplingRateHz = 120,
+            summary = "已套用「平滑」高動態建議參數"
         )
         RhythmMode.DIRECT -> AutoTuneResult(
-            sensitivity = 0.65f,
-            samplingRateHz = 75,
-            summary = "已套用「直接」建議參數"
+            sensitivity = 0.75f,
+            samplingRateHz = 2000,
+            summary = "已套用「直接」2K 激進建議參數"
         )
         RhythmMode.INTENSITY_SMOOTH -> AutoTuneResult(
-            sensitivity = 0.50f,
-            samplingRateHz = 90,
-            summary = "已套用「強度平滑」建議參數"
+            sensitivity = 0.60f,
+            samplingRateHz = 1000,
+            summary = "已套用「強度平滑」1K 建議參數"
         )
     }
 
@@ -73,7 +73,6 @@ object AudioAutoTuner {
                 0L
             }
 
-            // Jump to ~25% into the track to skip quiet intros if track is longer than 16s
             if (durationUs > 16_000_000L) {
                 extractor.seekTo(durationUs / 4L, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
             }
@@ -93,12 +92,12 @@ object AudioAutoTuner {
                 2
             }
 
-            val cutoffHz = 160.0
+            val cutoffHz = 180.0
             var lowPassAlpha = computeLowPassAlpha(sampleRate, cutoffHz)
             var lowPassState = 0f
 
             val windowEnergies = ArrayList<Float>(512)
-            val windowDurationSec = 0.025 // 25ms analysis hops
+            val windowDurationSec = 0.020 // 20ms analysis hops
             var framesPerWindow = max((sampleRate * windowDurationSec).toInt(), 256)
             var accFull = 0.0
             var accBass = 0.0
@@ -106,7 +105,7 @@ object AudioAutoTuner {
 
             val bufferInfo = MediaCodec.BufferInfo()
             var inputDone = false
-            val maxWindows = 320 // ~8 seconds of audio
+            val maxWindows = 350 // ~7 seconds
             val startWallMs = System.currentTimeMillis()
 
             while (windowEnergies.size < maxWindows && (System.currentTimeMillis() - startWallMs) < 2200L) {
@@ -151,7 +150,7 @@ object AudioAutoTuner {
                             if (accFrames >= framesPerWindow) {
                                 val fullRms = sqrt(accFull / accFrames).toFloat()
                                 val bassRms = sqrt(accBass / accFrames).toFloat()
-                                windowEnergies.add(0.72f * bassRms + 0.28f * fullRms)
+                                windowEnergies.add(0.68f * bassRms + 0.32f * fullRms)
                                 accFull = 0.0
                                 accBass = 0.0
                                 accFrames = 0
@@ -182,48 +181,42 @@ object AudioAutoTuner {
             val peak = windowEnergies.maxOrNull() ?: mean
             val crest = (peak / mean).coerceIn(1.0f, 6.0f)
 
-            // Count beat peaks in the analyzed windows
             var onsets = 0
             var lastOnsetIdx = -10
-            val threshold = mean * 1.28f
+            val threshold = mean * 1.24f
             for (i in 1 until windowEnergies.size) {
                 val e = windowEnergies[i]
-                if (e > threshold && e > windowEnergies[i - 1] && (i - lastOnsetIdx) >= 6) {
+                if (e > threshold && e > windowEnergies[i - 1] && (i - lastOnsetIdx) >= 5) {
                     onsets++
                     lastOnsetIdx = i
                 }
             }
             val analyzedSec = windowEnergies.size * windowDurationSec
             val beatsPerSec = (onsets / analyzedSec).toFloat()
-            val estBpm = (beatsPerSec * 60f).roundToInt().coerceIn(60, 200)
+            val estBpm = (beatsPerSec * 60f).roundToInt().coerceIn(60, 210)
 
-            // Higher crest (punchy beats) needs slightly lower sensitivity; dense/flat tracks need higher sensitivity
             var sensitivity = when {
-                crest >= 3.2f -> 0.45f
-                crest >= 2.3f -> 0.55f
-                crest >= 1.6f -> 0.68f
-                else -> 0.78f
+                crest >= 3.2f -> 0.55f
+                crest >= 2.3f -> 0.65f
+                crest >= 1.6f -> 0.75f
+                else -> 0.85f
             }
-            if (mode == RhythmMode.DIRECT) sensitivity += 0.06f
-            if (mode == RhythmMode.INTENSITY_SMOOTH) sensitivity -= 0.05f
-            sensitivity = (sensitivity * 20f).roundToInt() / 20f
-            sensitivity = sensitivity.coerceIn(0.25f, 0.90f)
+            if (mode == RhythmMode.DIRECT) sensitivity += 0.08f
+            if (mode == RhythmMode.INTENSITY_SMOOTH) sensitivity -= 0.04f
+            sensitivity = ((sensitivity * 20f).roundToInt() / 20f).coerceIn(0.30f, 0.95f)
 
-            // Faster tempo or intensity mode benefits from higher sampling rate
-            var targetHz = when {
-                estBpm >= 145 -> 95
-                estBpm >= 120 -> 75
-                estBpm >= 95 -> 60
-                else -> 45
+            val targetHz = when {
+                estBpm >= 150 && mode == RhythmMode.DIRECT -> 4000
+                estBpm >= 135 -> 2000
+                estBpm >= 115 -> 1000
+                estBpm >= 95 -> 240
+                else -> 120
             }
-            if (mode == RhythmMode.INTENSITY_SMOOTH) targetHz += 15
-            if (mode == RhythmMode.SMOOTH) targetHz -= 5
-            val snappedHz = ((targetHz / 5.0).roundToInt() * 5).coerceIn(20, 120)
 
             AutoTuneResult(
                 sensitivity = sensitivity,
-                samplingRateHz = snappedHz,
-                summary = "已依音頻節奏調配（約 $estBpm BPM）"
+                samplingRateHz = targetHz,
+                summary = "已依音頻自動調配（約 $estBpm BPM · ${SamplingRateSpec.formatLabel(targetHz)}）"
             )
         } catch (_: Exception) {
             presetForMode(mode)

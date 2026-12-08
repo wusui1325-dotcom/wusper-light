@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FlashOn
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wusper.light.audio.RhythmMode
+import com.wusper.light.audio.SamplingRateSpec
 import com.wusper.light.ui.theme.MonoColors
 import kotlin.math.roundToInt
 
@@ -98,7 +100,6 @@ fun MainScreen(
             contentAlignment = Alignment.Center
         ) {
             if (isWideLayout) {
-                // Tablet / 3:2 / 16:10 / 16:9 Landscape balanced two-pane streamlined layout
                 Row(
                     modifier = Modifier
                         .widthIn(max = 1080.dp)
@@ -142,7 +143,6 @@ fun MainScreen(
                     }
                 }
             } else {
-                // Phone Portrait (16:9, 19.5:9, 20:9, etc.) single-column streamlined layout
                 Column(
                     modifier = Modifier
                         .widthIn(max = 520.dp)
@@ -254,7 +254,7 @@ private fun EpilepsyWarningBanner() {
                     color = MonoColors.PureWhite
                 )
                 Text(
-                    text = "DJ 模式將產生高速黑白光影閃爍，開始後輕觸任意處可隨時退出",
+                    text = "DJ 模式將自動提升亮度與音量並產生高速黑白閃爍，輕觸任意處可隨時退出",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MonoColors.TextSecondary,
                     fontSize = 12.5.sp,
@@ -536,6 +536,8 @@ private fun ParameterTuningSection(
         activeTickColor = Color.Transparent,
         inactiveTickColor = Color.Transparent
     )
+    val rateStepIndex = SamplingRateSpec.indexOfNearest(samplingRateHz)
+    val maxStepIndex = (SamplingRateSpec.STEPS.size - 1).toFloat()
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -549,7 +551,6 @@ private fun ParameterTuningSection(
                 .padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Header row + One-Click Auto-Tune button
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -651,8 +652,8 @@ private fun ParameterTuningSection(
                 )
             }
 
-            // Sampling rate slider
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            // Sampling rate slider (15 Hz -> 4K Hz) + quick presets (60Hz / 120Hz / 2K / 4K)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -676,7 +677,7 @@ private fun ParameterTuningSection(
                         )
                     }
                     Text(
-                        text = "$samplingRateHz Hz",
+                        text = SamplingRateSpec.formatLabel(samplingRateHz),
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MonoColors.PureWhite
@@ -684,16 +685,57 @@ private fun ParameterTuningSection(
                 }
 
                 Slider(
-                    value = samplingRateHz.toFloat(),
-                    onValueChange = { raw ->
-                        val snapped = ((raw / 5f).roundToInt() * 5).coerceIn(10, 120)
-                        onSamplingRateChange(snapped)
+                    value = rateStepIndex.toFloat(),
+                    onValueChange = { rawIdx ->
+                        val idx = rawIdx.roundToInt().coerceIn(0, SamplingRateSpec.STEPS.lastIndex)
+                        onSamplingRateChange(SamplingRateSpec.STEPS[idx])
                     },
-                    valueRange = 10f..120f,
-                    steps = 21,
+                    valueRange = 0f..maxStepIndex,
+                    steps = SamplingRateSpec.STEPS.size - 2,
                     colors = monoSliderColors,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SamplingRateSpec.QUICK_PRESETS.forEach { presetHz ->
+                        val isSelected = samplingRateHz == presetHz
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSamplingRateChange(presetHz) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) MonoColors.PureWhite else MonoColors.SurfaceElevated,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelected) MonoColors.PureWhite else MonoColors.Border
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bolt,
+                                    contentDescription = null,
+                                    tint = if (isSelected) MonoColors.PureBlack else MonoColors.TextSecondary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = SamplingRateSpec.formatShortChip(presetHz),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isSelected) MonoColors.PureBlack else MonoColors.TextPrimary
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             if (!autoTuneNote.isNullOrBlank()) {
